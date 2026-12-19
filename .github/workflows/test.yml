@@ -1,0 +1,99 @@
+name: Test
+
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.fixture.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the fixture application and workflow files
+        uses: vhco-pro/rust-ci-action@8080db47472ada7361426e27ff5b4822682f3b51 # v0.1.0
+      - name: Exercise rejection and artifact staging contracts
+        run: python3 -m unittest discover -s tests -p 'test_*.py'
+      - name: Set up a disposable local release tag
+        id: fixture
+        run: bash scripts/fixture-tag.sh preflight
+      - name: Retain fixture SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-fixture-evidence
+          path: target/ci-evidence/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  package:
+    needs: verify
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.verify.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: vhco-pro/setup-rust-action@769912ec49bd9d0d43b7046df2baef6a8b282572 # v0.1.0
+      - name: Run real native build and archive the fixture
+        env:
+          TARGET: ${{ matrix.triple }}
+        run: bash scripts/fixture-tag.sh package "$TARGET"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-fixture-bin-${{ matrix.triple }}
+          path: dist/*
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  sign:
+    needs: [verify, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rust-fixture-bin-*
+          path: artifacts/binaries
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-fixture-evidence
+          path: artifacts/evidence
+      - name: Validate artifact handoff and checksums
+        run: bash scripts/fixture-tag.sh stage
+      - name: Sign and independently verify with a disposable key
+        run: bash scripts/test-sign.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-fixture-signed
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7

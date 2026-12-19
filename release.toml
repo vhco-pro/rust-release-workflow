@@ -1,0 +1,22 @@
+# Name of a [[bin]] target in the workspace.
+binary = "rust-template"
+
+[[targets]]
+runner = "ubuntu-24.04"
+triple = "x86_64-unknown-linux-gnu"
+
+[[targets]]
+runner = "ubuntu-24.04-arm"
+triple = "aarch64-unknown-linux-gnu"
+
+[[targets]]
+runner = "macos-15"
+triple = "aarch64-apple-darwin"
+
+[[targets]]
+runner = "macos-15-intel"
+triple = "x86_64-apple-darwin"
+
+[[targets]]
+runner = "windows-2025"
+triple = "x86_64-pc-windows-msvc"

@@ -1,0 +1,7 @@
+/target/
+/.tools/
+/dist/
+/artifacts/
+/coverage/
+__pycache__/
+/.release-component/

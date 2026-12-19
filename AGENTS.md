@@ -1,0 +1,19 @@
+# Repository instructions
+
+Read the personal conventions at
+https://github.com/vhco-pro/docs/blob/bde4301e1da4e73f3fb564a1323dcaa6310819f0/AGENTS.md
+and follow the task routes there. For changes to this project, read
+conventions/coding.md, conventions/testing.md, conventions/github-actions.md,
+conventions/delivery.md, conventions/repository-security.md and
+knowledge/shared-delivery.md at that revision.
+
+## Product profile
+
+The project publishes a reusable native Rust release workflow. The included
+minimal Rust application is its executable test fixture.
+
+## Local verification
+
+Run `python3 -m unittest discover -s tests -p 'test_*.py'`,
+`bash -n scripts/sign.sh` and `actionlint`. The hosted test workflow also
+runs the release fixture on the five declared native targets.

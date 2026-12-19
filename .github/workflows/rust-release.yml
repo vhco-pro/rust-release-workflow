@@ -1,0 +1,239 @@
+name: Rust release
+
+on:
+  workflow_call:
+    inputs:
+      implementation-ref:
+        description: Exact commit SHA of this workflow repository (same SHA as the uses pin)
+        type: string
+        required: true
+      publish:
+        description: Publish a signed release instead of retaining rehearsal artifacts only
+        type: boolean
+        default: false
+      signing-fingerprint:
+        description: Uppercase fingerprint of the approved release signing key
+        type: string
+        default: ''
+      source-scan:
+        description: Run the report-only Semgrep CE source scan during CI
+        type: boolean
+        default: false
+      min-line-coverage:
+        description: Minimum percentage of covered source lines
+        type: string
+        default: '80'
+    secrets:
+      pgp-private-key:
+        description: ASCII-armored private key used exclusively to sign release checksums
+        required: false
+    outputs:
+      tag:
+        description: Exact validated tag
+        value: ${{ jobs.preflight.outputs.tag }}
+      release-url:
+        description: Published release URL, empty for rehearsal
+        value: ${{ jobs.publish.outputs.release-url }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: rust-release-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      matrix: ${{ steps.release.outputs.matrix }}
+      component-ref: ${{ steps.component.outputs.ref }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Validate component ref and reserved path
+        id: component
+        env:
+          COMPONENT_REF: ${{ inputs.implementation-ref }}
+        run: |
+          [[ "$COMPONENT_REF" =~ ^[0-9a-f]{40}$ ]]
+          test ! -e .release-component
+          printf 'ref=%s\n' "$COMPONENT_REF" >> "$GITHUB_OUTPUT"
+      - name: Get pinned release implementation
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: vhco-pro/rust-release-workflow
+          ref: ${{ steps.component.outputs.ref }}
+          path: .release-component
+          persist-credentials: false
+      - name: Validate exact release tag and build targets
+        id: release
+        run: python .release-component/scripts/release.py preflight
+
+  verify:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Verify the exact tagged workspace
+        uses: vhco-pro/rust-ci-action@8080db47472ada7361426e27ff5b4822682f3b51 # v0.1.0
+        with:
+          source-scan: ${{ inputs.source-scan }}
+          min-line-coverage: ${{ inputs.min-line-coverage }}
+      - name: Retain coverage and dependency SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-release-ci-evidence
+          path: target/ci-evidence/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  build:
+    needs: [preflight, verify]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.preflight.outputs.matrix) }}
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Get pinned release implementation
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: vhco-pro/rust-release-workflow
+          ref: ${{ needs.preflight.outputs.component-ref }}
+          path: .release-component
+          persist-credentials: false
+      - name: Set up Rust
+        uses: vhco-pro/setup-rust-action@769912ec49bd9d0d43b7046df2baef6a8b282572 # v0.1.0
+      - name: Test, build and package on the native target
+        env:
+          TARGET: ${{ matrix.triple }}
+        run: python .release-component/scripts/release.py package "$TARGET"
+      - name: Store native archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-release-bin-${{ matrix.triple }}
+          path: dist/*
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  assemble:
+    needs: [preflight, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      files: ${{ steps.assets.outputs.files }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Get pinned release implementation
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: vhco-pro/rust-release-workflow
+          ref: ${{ needs.preflight.outputs.component-ref }}
+          path: .release-component
+          persist-credentials: false
+      - name: Download native packages
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: rust-release-bin-*
+          path: artifacts/binaries
+          merge-multiple: true
+      - name: Download dependency SBOM
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-release-ci-evidence
+          path: artifacts/evidence
+      - name: Prepare release files and checksums
+        id: assets
+        run: python .release-component/scripts/release.py stage
+      - name: Store assembled release artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-release-unsigned
+          path: dist/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+      - name: Render release notes for rehearsal
+        if: ${{ !inputs.publish }}
+        uses: vhco-pro/gh-release-action@7d87a95717a08e5ada8b7291ab06813cd36427ef # v0.2.0
+        with:
+          tag: ${{ needs.preflight.outputs.tag }}
+          dry-run: 'true'
+
+  publish:
+    needs: [preflight, assemble]
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    outputs:
+      release-url: ${{ steps.release.outputs.release-url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Get pinned release implementation
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: vhco-pro/rust-release-workflow
+          ref: ${{ needs.preflight.outputs.component-ref }}
+          path: .release-component
+          persist-credentials: false
+      - name: Confirm the tag still identifies the checked source
+        run: python .release-component/scripts/release.py check-tag
+      - name: Download assembled release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-release-unsigned
+          path: dist
+      - name: Sign release checksums
+        env:
+          PGP_PRIVATE_KEY: ${{ secrets.pgp-private-key }}
+          RELEASE_SIGNING_FINGERPRINT: ${{ inputs.signing-fingerprint }}
+        run: bash .release-component/scripts/sign.sh
+      - name: Publish once with Conventional Commit notes
+        id: release
+        uses: vhco-pro/gh-release-action@7d87a95717a08e5ada8b7291ab06813cd36427ef # v0.2.0
+        with:
+          tag: ${{ needs.preflight.outputs.tag }}
+          files: ${{ needs.assemble.outputs.files }}
