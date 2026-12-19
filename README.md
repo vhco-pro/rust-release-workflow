@@ -12,6 +12,12 @@ checks out the source identified by the tag event or manual tag selection. Use
 the published full commit SHA for the workflow and its `implementation-ref`
 input. The latter identifies the same revision of the release helper scripts.
 
+The shared-component convention normally places release scripts in a standalone
+composite action. The four-repository Rust suite retains these scripts in the
+reusable workflow repository. The explicit `implementation-ref` supplies the
+exact helper revision to a secondary checkout. The application template checks
+that this SHA equals the workflow pin.
+
 A caller needs a committed `Cargo.lock`, pinned `rust-toolchain.toml`, `LICENSE`,
 and this release configuration in the repository root:
 
@@ -54,17 +60,17 @@ jobs:
   release:
     permissions:
       contents: write
-    uses: vhco-pro/rust-release-workflow/.github/workflows/rust-release.yml@RELEASE_COMMIT_SHA
+    uses: vhco-pro/rust-release-workflow/.github/workflows/rust-release.yml@a7c945baccc2ba209854051f618424c4678ca33e # v0.1.0
     with:
-      implementation-ref: RELEASE_COMMIT_SHA
+      implementation-ref: a7c945baccc2ba209854051f618424c4678ca33e
       publish: ${{ vars.RUST_RELEASE_ENABLED == 'true' }}
       signing-fingerprint: ${{ vars.RELEASE_SIGNING_FINGERPRINT }}
     secrets:
       pgp-private-key: ${{ secrets.PGP_PRIVATE_KEY }}
 ```
 
-Replace both `RELEASE_COMMIT_SHA` placeholders with the exact commit of the same
-published [release](https://github.com/vhco-pro/rust-release-workflow/releases).
+When updating the workflow, update both SHA references together to the commit of
+the same published [release](https://github.com/vhco-pro/rust-release-workflow/releases).
 
 Rehearsal is the default (`publish: false`). It validates the tag, runs the same
 CI and native packaging path, renders release notes and leaves the assembled
@@ -92,5 +98,9 @@ checks and `actionlint` for workflow syntax. The hosted release gate checks the
 fixture project, runs native builds across the five targets, stages their actual
 archives with the generated SBOM and verifies checksums signed by an isolated,
 disposable test key. The fixture's local tag is never pushed.
+
+The [v0.1.0 release gate](https://github.com/vhco-pro/rust-release-workflow/actions/runs/50425339153)
+passed all five native package jobs, artifact staging, signing and component
+publication.
 
 License: Apache-2.0.
