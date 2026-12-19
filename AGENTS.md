@@ -17,3 +17,8 @@ minimal Rust application is its executable test fixture.
 Run `python3 -m unittest discover -s tests -p 'test_*.py'`,
 `bash -n scripts/sign.sh` and `actionlint`. The hosted test workflow also
 runs the release fixture on the five declared native targets.
+
+## Repository maintenance
+
+Use the [maintenance settings](.vh-adlc/maintenance.yaml) for this repository.
+The owner has opted in to vh-adlc enabling the applicable GitHub security settings.

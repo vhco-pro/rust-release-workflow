@@ -1,0 +1,3 @@
+schema_version: 1
+repository: vhco-pro/rust-release-workflow
+security_settings: apply
